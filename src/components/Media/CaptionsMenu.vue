@@ -131,7 +131,7 @@
             </div>
         </v-card-actions>
         <v-card-text class="mt-0 pt-0">
-            <span v-if="search && !filteredCues.length" class="caption">
+            <span v-if="searchPattern && !filteredCues.length" class="caption">
                 {{ t(language, 'captions.none_found', [search]) }}
             </span>
             <v-list
@@ -149,7 +149,7 @@
                 >
                     <template v-if="!expandedState">
                         <v-list-item-title
-                            v-html="cue.rawText || cue.text"
+                            v-html="highlightCaption(cue)"
                             class="caption-text"
                         ></v-list-item-title>
                     </template>
@@ -166,7 +166,7 @@
                     <template v-if="expandedState">
                         <v-list-item-title>
                             <v-list-item-title
-                                v-html="cue.rawText || cue.text"
+                                v-html="highlightCaption(cue)"
                                 class="caption-text"
                             ></v-list-item-title>
                             <v-list-item-subtitle v-if="!paragraphViewState">
@@ -227,18 +227,20 @@ export default {
         'update:visible',
     ],
     computed: {
+        searchPattern() {
+            if (!this.search?.trim()) return null
+
+            const escaped = this.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            return new RegExp(escaped, 'gi')
+        },
         filteredCues() {
             // Cues are an object with keys of 0,1,2,3...
             const cues = Object.values(this.cues)
-            if (this.search !== '') {
-                return cues.filter((c) =>
-                    c.text
-                        .toLowerCase()
-                        .includes((this.search || '').toLowerCase()),
-                )
-            } else {
-                return cues
-            }
+            if (!this.searchPattern) return cues
+
+            return cues.filter(
+                (cue) => cue.text.search(this.searchPattern) !== -1,
+            )
         },
         captionsList() {
             return !this.expandedState
@@ -398,6 +400,33 @@ export default {
         this.captionIndex = this.currentCue(this.captions)
     },
     methods: {
+        highlightCaption(cue) {
+            const text = cue.rawText || cue.text
+            const pattern = this.searchPattern
+            if (!pattern) return text
+            if (!/[<&]/.test(text))
+                return text.replace(pattern, '<mark>$&</mark>')
+
+            // Match only text nodes so tags, attributes and entities stay intact.
+            const template = document.createElement('template')
+            template.innerHTML = text
+            const walker = document.createTreeWalker(
+                template.content,
+                NodeFilter.SHOW_TEXT,
+            )
+            while (walker.nextNode()) {
+                const node = walker.currentNode
+                let start = 0
+                for (const match of node.data.matchAll(pattern)) {
+                    const mark = document.createElement('mark')
+                    mark.textContent = match[0]
+                    node.before(node.data.slice(start, match.index), mark)
+                    start = match.index + match[0].length
+                }
+                if (start) node.deleteData(0, start)
+            }
+            return template.innerHTML
+        },
         currentCue(captions) {
             let currentIndex = 0
 
@@ -472,5 +501,9 @@ export default {
 .caption-text {
     overflow: visible;
     white-space: initial;
+}
+.caption-text :deep(mark) {
+    background-color: #ffeb3b;
+    color: #000;
 }
 </style>
